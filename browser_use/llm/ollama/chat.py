@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar, overload
 
 import httpx
@@ -10,6 +10,11 @@ from pydantic import BaseModel
 from browser_use.llm.base import BaseChatModel
 from browser_use.llm.exceptions import ModelProviderError
 from browser_use.llm.messages import BaseMessage
+from browser_use.llm.ollama.launch import (
+	DEFAULT_LAUNCH_TIMEOUT,
+	ensure_ollama_model,
+	ensure_ollama_server,
+)
 from browser_use.llm.ollama.serializer import OllamaMessageSerializer
 from browser_use.llm.views import ChatInvokeCompletion
 
@@ -34,6 +39,16 @@ class ChatOllama(BaseChatModel):
 	client_params: dict[str, Any] | None = None
 	ollama_options: Mapping[str, Any] | Options | None = None
 
+	# Local server management
+	auto_launch: bool = False
+	"""Start `ollama serve` if nothing is answering at `host` (local hosts only)."""
+	auto_pull: bool = False
+	"""Pull the model on the server if it is not installed yet, instead of raising. Needs auto_launch."""
+	launch_timeout: float = DEFAULT_LAUNCH_TIMEOUT
+	"""Seconds to wait for a server we started to begin answering."""
+
+	_server_ready: bool = field(default=False, init=False, repr=False, compare=False)
+
 	# Static
 	@property
 	def provider(self) -> str:
@@ -57,6 +72,19 @@ class ChatOllama(BaseChatModel):
 	def name(self) -> str:
 		return self.model
 
+	async def ensure_server(self) -> None:
+		"""Make sure a server with this model is reachable, launching one if `auto_launch` is set.
+
+		Idempotent and safe to call concurrently: at most one `ollama serve` is started per host.
+		Does nothing when `auto_launch` is off, which is the default.
+		"""
+		if not self.auto_launch or self._server_ready:
+			return
+
+		host = await ensure_ollama_server(self.host, probe_timeout=self.timeout, launch_timeout=self.launch_timeout)
+		await ensure_ollama_model(self.model, host=host, auto_pull=self.auto_pull, timeout=self.timeout)
+		self._server_ready = True
+
 	@overload
 	async def ainvoke(
 		self, messages: list[BaseMessage], output_format: None = None, **kwargs: Any
@@ -71,6 +99,8 @@ class ChatOllama(BaseChatModel):
 		ollama_messages = OllamaMessageSerializer.serialize_messages(messages)
 
 		try:
+			await self.ensure_server()
+
 			if output_format is None:
 				response = await self.get_client().chat(
 					model=self.model,
