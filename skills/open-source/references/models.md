@@ -189,10 +189,18 @@ llm = ChatCerebras(model="llama3.3-70b")
 ```python
 from browser_use import Agent, ChatOllama
 
-llm = ChatOllama(model="llama3", num_ctx=32000)
+llm = ChatOllama(model="llama3", ollama_options={"num_ctx": 32000})
 ```
 
-[Available models](https://ollama.com/library). Requires `ollama serve` running locally. Use `num_ctx` for context window (default may be too small).
+[Available models](https://ollama.com/library). Requires an `ollama serve` daemon. Pass `ollama_options={"num_ctx": ...}` for the context window (the default may be too small).
+
+Let browser-use start the daemon for you instead of running `ollama serve` in another terminal:
+
+```python
+llm = ChatOllama(model="llama3", auto_launch=True, auto_pull=True)
+```
+
+`auto_launch` starts `ollama serve` if nothing answers at `host` (local hosts only) and stops it on exit; `auto_pull` fetches the model if it isn't installed yet.
 
 ## OpenRouter
 
